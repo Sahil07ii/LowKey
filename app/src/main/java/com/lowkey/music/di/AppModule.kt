@@ -1,0 +1,88 @@
+package com.lowkey.music.di
+
+import android.content.Context
+import androidx.room.Room
+import com.lowkey.music.data.local.db.LowKeyDao
+import com.lowkey.music.data.local.db.LowKeyDatabase
+import com.lowkey.music.data.remote.lyrics.LrcLibApi
+import com.lowkey.music.data.repository.YouTubeMusicRepository
+import com.lowkey.music.player.service.RadioProvider
+import com.lowkey.music.player.service.StreamResolver
+import dagger.Binds
+import dagger.Module
+import dagger.Provides
+import dagger.hilt.InstallIn
+import dagger.hilt.android.qualifiers.ApplicationContext
+import dagger.hilt.components.SingletonComponent
+import kotlinx.serialization.json.Json
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import retrofit2.Retrofit
+import retrofit2.converter.kotlinx.serialization.asConverterFactory
+import java.util.concurrent.TimeUnit
+import javax.inject.Singleton
+
+@Module
+@InstallIn(SingletonComponent::class)
+object AppModule {
+
+    @Provides
+    @Singleton
+    fun provideJson(): Json = Json {
+        ignoreUnknownKeys = true
+        isLenient = true
+        explicitNulls = false
+    }
+
+    @Provides
+    @Singleton
+    fun provideOkHttpClient(): OkHttpClient = OkHttpClient.Builder()
+        .connectTimeout(15, TimeUnit.SECONDS)
+        .readTimeout(25, TimeUnit.SECONDS)
+        .writeTimeout(15, TimeUnit.SECONDS)
+        .followRedirects(true)
+        .build()
+
+    @Provides
+    @Singleton
+    fun provideLrcLibApi(
+        okHttpClient: OkHttpClient,
+        json: Json
+    ): LrcLibApi = Retrofit.Builder()
+        .baseUrl("https://lrclib.net/")
+        .client(okHttpClient)
+        .addConverterFactory(json.asConverterFactory("application/json".toMediaType()))
+        .build()
+        .create(LrcLibApi::class.java)
+
+    @Provides
+    @Singleton
+    fun provideDatabase(@ApplicationContext context: Context): LowKeyDatabase =
+        Room.databaseBuilder(
+            context,
+            LowKeyDatabase::class.java,
+            "lowkey_music.db"
+        )
+            .addMigrations(
+                LowKeyDatabase.MIGRATION_1_2,
+                LowKeyDatabase.MIGRATION_2_3,
+                LowKeyDatabase.MIGRATION_3_4
+            )
+            .build()
+
+    @Provides
+    @Singleton
+    fun provideLowKeyDao(db: LowKeyDatabase): LowKeyDao = db.lowKeyDao()
+}
+
+@Module
+@InstallIn(SingletonComponent::class)
+abstract class RepositoryBindingsModule {
+    @Binds
+    @Singleton
+    abstract fun bindStreamResolver(impl: YouTubeMusicRepository): StreamResolver
+
+    @Binds
+    @Singleton
+    abstract fun bindRadioProvider(impl: YouTubeMusicRepository): RadioProvider
+}

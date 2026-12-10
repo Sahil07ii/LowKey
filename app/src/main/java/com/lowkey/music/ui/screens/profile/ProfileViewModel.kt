@@ -1,0 +1,125 @@
+package com.lowkey.music.ui.screens.profile
+
+import android.webkit.CookieManager
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
+import com.lowkey.music.data.local.prefs.AudioSettings
+import com.lowkey.music.data.local.prefs.UserPreferencesRepository
+import com.lowkey.music.data.repository.TrackDownloadManager
+import com.lowkey.music.data.repository.YouTubeMusicRepository
+import com.lowkey.music.domain.model.AudioQualityTier
+import com.lowkey.music.domain.model.Track
+import com.lowkey.music.domain.model.YtMusicAccount
+import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.launch
+import javax.inject.Inject
+
+enum class ProfileSubpage {
+    MAIN,
+    STREAMING_QUALITY,
+    EQUALIZER_AUDIO_EFFECTS,
+    APPEARANCE_VISUALS,
+    ABOUT
+}
+
+@HiltViewModel
+class ProfileViewModel @Inject constructor(
+    private val repository: YouTubeMusicRepository,
+    private val preferencesRepository: UserPreferencesRepository,
+    private val downloadManager: TrackDownloadManager
+) : ViewModel() {
+
+    val account: StateFlow<YtMusicAccount> = preferencesRepository.ytMusicAccount
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), YtMusicAccount())
+
+    val audioSettings: StateFlow<AudioSettings> = preferencesRepository.audioSettings
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), AudioSettings())
+
+    val downloadedTracks: StateFlow<List<Track>> = repository.downloadedTracks
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+
+    private val _isSyncing = MutableStateFlow(false)
+    val isSyncing: StateFlow<Boolean> = _isSyncing.asStateFlow()
+
+    fun onCookieCaptured(cookieHeader: String, onSynced: () -> Unit = {}) {
+        viewModelScope.launch {
+            _isSyncing.value = true
+            runCatching {
+                repository.syncAccountAndLibrary(cookieHeader)
+            }
+            _isSyncing.value = false
+            onSynced()
+        }
+    }
+
+    fun syncNow(onSynced: () -> Unit = {}) {
+        val cookie = account.value.cookieHeader ?: return
+        onCookieCaptured(cookie, onSynced)
+    }
+
+    fun signOut(clearWebViewCookies: Boolean = true) {
+        viewModelScope.launch {
+            if (clearWebViewCookies) {
+                runCatching {
+                    CookieManager.getInstance().removeAllCookies(null)
+                    CookieManager.getInstance().flush()
+                }
+            }
+            preferencesRepository.clearYtMusicAccount()
+        }
+    }
+
+    fun setGlassBlurIntensity(intensity: Float) {
+        viewModelScope.launch { preferencesRepository.setGlassBlurIntensity(intensity) }
+    }
+
+    fun setPureAmoledMode(enabled: Boolean) {
+        viewModelScope.launch { preferencesRepository.setPureAmoledMode(enabled) }
+    }
+
+    fun setWifiQuality(tier: AudioQualityTier) {
+        viewModelScope.launch { preferencesRepository.setWifiQuality(tier) }
+    }
+
+    fun setMobileQuality(tier: AudioQualityTier) {
+        viewModelScope.launch { preferencesRepository.setMobileQuality(tier) }
+    }
+
+    fun setSkipSilence(enabled: Boolean) {
+        viewModelScope.launch { preferencesRepository.setSkipSilence(enabled) }
+    }
+
+    fun setAudioNormalization(enabled: Boolean) {
+        viewModelScope.launch { preferencesRepository.setAudioNormalization(enabled) }
+    }
+
+    fun setAudioEnhancement(enabled: Boolean) {
+        viewModelScope.launch { preferencesRepository.setAudioEnhancement(enabled) }
+    }
+
+    fun setInfiniteRadio(enabled: Boolean) {
+        viewModelScope.launch { preferencesRepository.setInfiniteRadio(enabled) }
+    }
+
+    private val _offlineStorageMb = MutableStateFlow(0f)
+    val offlineStorageMb: StateFlow<Float> = _offlineStorageMb.asStateFlow()
+
+    private val _deviceStorageLeftText = MutableStateFlow("0.0 GB")
+    val deviceStorageLeftText: StateFlow<String> = _deviceStorageLeftText.asStateFlow()
+
+    init {
+        viewModelScope.launch {
+            downloadedTracks.collect {
+                _offlineStorageMb.value = downloadManager.getDownloadedStorageBytesAsync() / (1024f * 1024f)
+                _deviceStorageLeftText.value = TrackDownloadManager.formatBytes(
+                    downloadManager.getAvailableDeviceStorageBytesAsync()
+                )
+            }
+        }
+    }
+}

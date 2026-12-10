@@ -1,0 +1,89 @@
+package com.lowkey.music.player.service
+
+import com.lowkey.music.domain.model.AudioQualityTier
+import com.lowkey.music.domain.model.AudioStreamFormatInfo
+import com.lowkey.music.domain.model.StreamSource
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import java.util.concurrent.ConcurrentHashMap
+import javax.inject.Inject
+import javax.inject.Singleton
+
+interface StreamResolver {
+    suspend fun resolveStream(trackId: String): StreamSource?
+}
+
+interface RadioProvider {
+    suspend fun getTasteMatchedRadio(seedTrack: com.lowkey.music.domain.model.Track, excludeIds: Set<String> = emptySet()): List<com.lowkey.music.domain.model.Track>
+}
+
+@Singleton
+class AudioFormatMonitor @Inject constructor() {
+    private val _formatInfo = MutableStateFlow(AudioStreamFormatInfo())
+    val formatInfo: StateFlow<AudioStreamFormatInfo> = _formatInfo.asStateFlow()
+
+    private val resolvedStreams = ConcurrentHashMap<String, StreamSource>()
+
+    @Volatile
+    var activeTrackId: String? = null
+
+    @Volatile
+    var isEnhancedActive: Boolean = true
+
+    @Volatile
+    var activeQualityTier: AudioQualityTier = AudioQualityTier.MAXIMUM
+
+    fun recordResolvedStream(trackId: String, source: StreamSource) {
+        resolvedStreams[trackId] = source
+        if (activeTrackId == null || activeTrackId == trackId) {
+            emitFromStream(source)
+        }
+    }
+
+    fun onActiveTrackChanged(trackId: String) {
+        activeTrackId = trackId
+        resolvedStreams[trackId]?.let { emitFromStream(it) }
+    }
+
+    fun getResolvedStream(trackId: String?): StreamSource? = trackId?.let { resolvedStreams[it] }
+
+    fun updateFormat(info: AudioStreamFormatInfo) {
+        _formatInfo.value = info.copy(isEnhanced = isEnhancedActive)
+    }
+
+    fun setEnhancementEnabled(enabled: Boolean) {
+        isEnhancedActive = enabled
+        _formatInfo.value = _formatInfo.value.copy(isEnhanced = enabled)
+    }
+
+    fun setPreferredQualityTier(tier: AudioQualityTier) {
+        activeQualityTier = tier
+        _formatInfo.value = _formatInfo.value.copy(qualityTier = tier)
+    }
+
+    private fun emitFromStream(source: StreamSource) {
+        val khz = if (source.sampleRateHz % 1000 == 0) {
+            "${source.sampleRateHz / 1000}kHz"
+        } else {
+            "%.1fkHz".format(source.sampleRateHz / 1000f)
+        }
+        val bitDepth = if (source.isHiRes) "24-BIT / " else ""
+        val isOffline = source.codecLabel.startsWith("OFFLINE", ignoreCase = true)
+        _formatInfo.value = AudioStreamFormatInfo(
+            badgeLabel = source.codecLabel,
+            detailReadout = "$bitDepth$khz • ${source.bitrateKbps} kbps",
+            isHiRes = source.isHiRes,
+            isEnhanced = isEnhancedActive,
+            codec = when {
+                source.mimeType.contains("opus", true) -> "Opus"
+                source.mimeType.contains("flac", true) -> "FLAC"
+                else -> "AAC"
+            },
+            sampleRateHz = source.sampleRateHz,
+            bitrateKbps = source.bitrateKbps,
+            qualityTier = source.qualityTier,
+            isOffline = isOffline
+        )
+    }
+}
