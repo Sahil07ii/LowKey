@@ -524,7 +524,7 @@ fun HomeScreen(
                 item(key = "hero_quick_picks") {
                     QuickPicksHeroCarousel(
                         section = heroSection,
-                        onTrackClick = { track -> viewModel.playTrack(track, listOf(track)) },
+                        onTrackClick = { track -> viewModel.playSingleWithRadio(track) },
                         onArtistClick = { track ->
                             onOpenArtist(ArtistTarget(track.artistId, track.artist, track.artworkUrl))
                         }

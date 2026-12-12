@@ -215,6 +215,10 @@ class HomeViewModel @Inject constructor(
         playerController.playTrack(track, sectionQueue)
     }
 
+    fun playSingleWithRadio(track: Track) {
+        playerController.playSingleTrackWithRadio(track)
+    }
+
     fun startInfiniteRadio(track: Track) {
         playerController.startInfiniteRadio(track)
     }

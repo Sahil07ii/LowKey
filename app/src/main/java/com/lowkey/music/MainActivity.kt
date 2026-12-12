@@ -53,6 +53,8 @@ import com.lowkey.music.domain.model.ArtistTarget
 import com.lowkey.music.domain.model.PlaylistSummary
 import com.lowkey.music.domain.model.Track
 import com.lowkey.music.jam.JamRole
+import com.lowkey.music.ui.components.AppUpdateDialog
+import com.lowkey.music.ui.components.AppUpdateViewModel
 import com.lowkey.music.ui.screens.artist.ArtistProfileScreen
 import com.lowkey.music.ui.screens.home.HomeScreen
 import com.lowkey.music.ui.screens.home.HomeViewModel
@@ -145,6 +147,7 @@ private fun LowKeyRootApp() {
     val nowPlayingViewModel: NowPlayingViewModel = hiltViewModel()
     val libraryViewModel: LibraryViewModel = hiltViewModel()
     val jamViewModel: JamViewModel = hiltViewModel()
+    val appUpdateViewModel: AppUpdateViewModel = hiltViewModel()
 
     val playback by nowPlayingViewModel.playbackState.collectAsStateWithLifecycle()
     val eqState by nowPlayingViewModel.eqState.collectAsStateWithLifecycle()
@@ -152,6 +155,7 @@ private fun LowKeyRootApp() {
     val userPlaylists by libraryViewModel.playlists.collectAsStateWithLifecycle()
     val homeUiState by homeViewModel.uiState.collectAsStateWithLifecycle()
     val jamState by jamViewModel.jamState.collectAsStateWithLifecycle()
+    val updateState by appUpdateViewModel.updateState.collectAsStateWithLifecycle()
 
     val navBackStack = remember { mutableStateListOf(LowKeyRoute.HOME) }
     val currentRoute = navBackStack.last()
@@ -309,6 +313,7 @@ private fun LowKeyRootApp() {
                                     onSelectSubpage = { profileSubpage = it },
                                     onOpenStats = { showStatsScreen = true },
                                     onAccountSynced = { homeViewModel.refresh() },
+                                    onCheckForUpdates = appUpdateViewModel::checkManually,
                                     bottomContentPadding = bottomPadding,
                                     nowPlayingViewModel = nowPlayingViewModel
                                 )
@@ -426,6 +431,13 @@ private fun LowKeyRootApp() {
                     }
                 )
             }
+
+            AppUpdateDialog(
+                state = updateState,
+                onCancel = appUpdateViewModel::dismiss,
+                onUpdate = appUpdateViewModel::startDownload,
+                onInstallApk = appUpdateViewModel::installApk
+            )
         }
     }
 }

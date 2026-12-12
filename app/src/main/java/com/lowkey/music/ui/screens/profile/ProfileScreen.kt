@@ -60,6 +60,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.lowkey.music.BuildConfig
 import com.lowkey.music.R
 import com.lowkey.music.domain.model.AudioQualityTier
 import com.lowkey.music.domain.model.DolbyAtmosMode
@@ -83,6 +84,7 @@ fun ProfileScreen(
     onSelectSubpage: (ProfileSubpage) -> Unit,
     onOpenStats: () -> Unit,
     onAccountSynced: () -> Unit,
+    onCheckForUpdates: () -> Unit,
     bottomContentPadding: Dp,
     viewModel: ProfileViewModel = hiltViewModel(),
     nowPlayingViewModel: NowPlayingViewModel = hiltViewModel()
@@ -140,6 +142,7 @@ fun ProfileScreen(
         ProfileSubpage.ABOUT -> {
             AboutSubpage(
                 onBack = { onSelectSubpage(ProfileSubpage.MAIN) },
+                onCheckForUpdates = onCheckForUpdates,
                 bottomContentPadding = bottomContentPadding
             )
         }
@@ -695,6 +698,7 @@ private fun AppearanceVisualsSubpage(
 @Composable
 private fun AboutSubpage(
     onBack: () -> Unit,
+    onCheckForUpdates: () -> Unit,
     bottomContentPadding: Dp
 ) {
     val palette = LocalDynamicPalette.current
@@ -746,7 +750,45 @@ private fun AboutSubpage(
                     color = LowKeyColors.InkPrimary
                 )
                 Text(
-                    text = "Version 1.0.0 • Liquid Glass & Hi-Res Audio",
+                    text = "Version ${BuildConfig.VERSION_NAME} • Liquid Glass & Hi-Res Audio",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = LowKeyColors.InkSecondary
+                )
+                Spacer(modifier = Modifier.height(2.dp))
+                Box(
+                    modifier = Modifier
+                        .liquidGlassPill(isSelected = true, accentColor = palette.tertiaryAccent)
+                        .tactileClickable(onClick = onCheckForUpdates)
+                        .padding(horizontal = 18.dp, vertical = 9.dp)
+                ) {
+                    Text(
+                        text = "Check for Updates",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = LowKeyColors.InkPrimary
+                    )
+                }
+            }
+        }
+
+        item {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .liquidGlass(shape = RoundedCornerShape(22.dp))
+                    .padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Text(
+                    text = "What's New in v${BuildConfig.VERSION_NAME}",
+                    style = MaterialTheme.typography.titleMedium,
+                    color = LowKeyColors.InkPrimary
+                )
+                Text(
+                    text = "• Equalizer now starts OFF by default until you manually enable it.\n" +
+                        "• Search & Quick Picks Radio Queue: tapping any song immediately starts playback and builds a YouTube Music Up Next radio queue.\n" +
+                        "• Browse Genres & Moods: 23 visual mood & genre cards with dedicated genre song & playlist feeds.\n" +
+                        "• Song Recognition & Voice Search: identify playing music via microphone or speak a song name to search YouTube Music.\n" +
+                        "• In-App GitHub Updater: automatic update checks with release notes and one-tap APK install.",
                     style = MaterialTheme.typography.bodyMedium,
                     color = LowKeyColors.InkSecondary
                 )

@@ -161,7 +161,7 @@ enum class EqualizerPreset(
 }
 
 data class EqState(
-    val equalizerEnabled: Boolean = true,
+    val equalizerEnabled: Boolean = false,
     val preset: EqualizerPreset = EqualizerPreset.FLAT,
     val bandsDb: List<Float> = EqualizerPreset.FLAT.bandsDb,
     val bassBoostEnabled: Boolean = false,
@@ -218,6 +218,39 @@ enum class GenreCategory(
     JAZZ("jazz", "Jazz", "modern smooth jazz"),
     CLASSICAL("classical", "Classical", "classical piano orchestra"),
     DESI("desi", "Desi & Bollywood", "bollywood retro classic hindi songs")
+}
+
+enum class BrowseGenreCategory(
+    val id: String,
+    val title: String,
+    val searchQuery: String,
+    val subtitle: String,
+    val startColorHex: Long,
+    val endColorHex: Long
+) {
+    LIVE("live", "Live", "live concert performances music songs", "Concerts, sessions & live stages", 0xFF2C2C2E, 0xFF1C1C1E),
+    HITS("hits", "Hits", "top global hits songs 2026", "Chart-toppers & current anthems", 0xFFE69D00, 0xFFB85D00),
+    ALTERNATIVE("alternative", "Alternative", "alternative indie rock top songs", "Indie cuts & alt essentials", 0xFF65B800, 0xFF2E5E00),
+    POP("pop", "Pop", "pop top hits songs", "Global pop hooks & vocal icons", 0xFFE04088, 0xFF8E2456),
+    HIP_HOP("hip_hop", "Hip-Hop", "Hip-Hop top songs rap", "Bars, beats & heavy 808s", 0xFF1E62D0, 0xFF0E3270),
+    COUNTRY("country", "Country", "country music hits songs", "Nashville stories & acoustic grit", 0xFFD97706, 0xFF78350F),
+    DANCE("dance", "Dance", "dance club electronic hits songs", "High-BPM floor fillers & drops", 0xFF059669, 0xFF064E3B),
+    ROCK("rock", "Rock", "rock anthems classic modern songs", "Guitars, riffs & stadium energy", 0xFFDC2626, 0xFF7F1D1D),
+    LATIN("latin", "Latin", "latin reggaeton pop top songs", "Reggaeton, salsa & urbano heat", 0xFFE11D48, 0xFFD97706),
+    RNB("rnb", "R&B", "r&b soul smooth top songs", "Silky vocals & late-night grooves", 0xFF4F46E5, 0xFF312E81),
+    WORKOUT("workout", "Workout", "workout gym fitness energetic songs", "High-tempo training fuel", 0xFF0891B2, 0xFF164E63),
+    CHILL("chill", "Chill", "chill relaxing lofi acoustic songs", "Laid-back warmth & easy flow", 0xFF3730A3, 0xFF1E1B4B),
+    PARTY("party", "Party", "party dance club hits songs", "Weekend turn-up & DJ mixes", 0xFF7E22CE, 0xFF4C1D95),
+    FOCUS("focus", "Focus", "focus study instrumental ambient music", "Deep concentration & flow state", 0xFF0D9488, 0xFF115E59),
+    ELECTRONIC("electronic", "Electronic", "electronic house synthwave edm songs", "Synths, basslines & club culture", 0xFF0284C7, 0xFF0C4A6E),
+    CLASSICAL("classical", "Classical", "classical orchestra piano masterpieces", "Timeless symphonies & solo piano", 0xFFCA8A04, 0xFF713F12),
+    JAZZ("jazz", "Jazz", "Jazz instrumental & vocal classics", "Blue notes, brass & modern fusion", 0xFF2563EB, 0xFF1E3A8A),
+    KPOP("kpop", "K-Pop", "K-Pop top hits korean pop songs", "Seoul chart smashes & dance tracks", 0xFFC026D3, 0xFF701A75),
+    METAL("metal", "Metal", "heavy metal rock top songs", "Relentless riffs & thunderous drums", 0xFF991B1B, 0xFF450A0A),
+    SOUL("soul", "Soul", "soul neo soul motown classic songs", "Warm grooves & timeless vocalists", 0xFFEA580C, 0xFF7C2D12),
+    BOLLYWOOD("bollywood", "Bollywood", "Bollywood hits songs hindi", "Hindi cinema & chartbusters", 0xFFD97706, 0xFF92400E),
+    SLEEP("sleep", "Sleep", "sleep calm ambient peaceful music", "Soft textures & deep rest", 0xFF475569, 0xFF1E293B),
+    ACOUSTIC("acoustic", "Acoustic", "acoustic unplugged guitar vocal songs", "Stripped-back sessions & raw vocals", 0xFF9A3412, 0xFF431407)
 }
 
 enum class StatsFilter(val label: String) {

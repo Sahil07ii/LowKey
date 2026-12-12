@@ -1,5 +1,12 @@
 package com.lowkey.music.ui.screens.search
 
+import android.Manifest
+import android.content.pm.PackageManager
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -16,20 +23,25 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.History
+import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.NorthWest
 import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -37,15 +49,23 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.core.content.ContextCompat
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.lowkey.music.data.remote.recognition.SongRecognitionState
 import com.lowkey.music.domain.model.ArtistTarget
+import com.lowkey.music.domain.model.BrowseGenreCategory
 import com.lowkey.music.domain.model.PlaylistSummary
 import com.lowkey.music.domain.model.SearchFilter
 import com.lowkey.music.domain.model.Track
@@ -58,6 +78,11 @@ import com.lowkey.music.ui.theme.LowKeyTextStyles
 import com.lowkey.music.ui.theme.liquidGlass
 import com.lowkey.music.ui.theme.liquidGlassPill
 import com.lowkey.music.ui.theme.tactileClickable
+
+private enum class PendingAudioAction {
+    VOICE_SEARCH,
+    SONG_RECOGNITION
+}
 
 @Composable
 fun SearchScreen(
@@ -72,9 +97,80 @@ fun SearchScreen(
     val downloads by viewModel.downloadsState.collectAsStateWithLifecycle()
     val downloadedIds by viewModel.downloadedTrackIds.collectAsStateWithLifecycle()
     val recentSearches by viewModel.recentSearches.collectAsStateWithLifecycle()
+    val recognitionState by viewModel.recognitionState.collectAsStateWithLifecycle()
     val palette = LocalDynamicPalette.current
+    val context = LocalContext.current
     val keyboard = LocalSoftwareKeyboardController.current
+    val focusManager = LocalFocusManager.current
     var pendingDeleteTrack by remember { mutableStateOf<Track?>(null) }
+    var isSearchFocused by remember { mutableStateOf(false) }
+    var showVoiceSearchDialog by remember { mutableStateOf(false) }
+    var showMicPermissionDeniedDialog by remember { mutableStateOf(false) }
+    var pendingAudioAction by remember { mutableStateOf<PendingAudioAction?>(null) }
+
+    val audioPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        val action = pendingAudioAction
+        pendingAudioAction = null
+        if (granted) {
+            when (action) {
+                PendingAudioAction.VOICE_SEARCH -> showVoiceSearchDialog = true
+                PendingAudioAction.SONG_RECOGNITION -> viewModel.startSongRecognition()
+                null -> Unit
+            }
+        } else {
+            showMicPermissionDeniedDialog = true
+        }
+    }
+
+    fun requestOrRunAudioAction(action: PendingAudioAction) {
+        keyboard?.hide()
+        focusManager.clearFocus()
+        val hasPerm = ContextCompat.checkSelfPermission(
+            context,
+            Manifest.permission.RECORD_AUDIO
+        ) == PackageManager.PERMISSION_GRANTED
+        if (hasPerm) {
+            when (action) {
+                PendingAudioAction.VOICE_SEARCH -> showVoiceSearchDialog = true
+                PendingAudioAction.SONG_RECOGNITION -> viewModel.startSongRecognition()
+            }
+        } else {
+            pendingAudioAction = action
+            audioPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+        }
+    }
+
+    val genreRows = remember { BrowseGenreCategory.entries.chunked(2) }
+
+    val selectedGenre = uiState.selectedGenre
+    if (selectedGenre != null) {
+        GenreDetailScreen(
+            category = selectedGenre,
+            isLoading = uiState.isGenreLoading,
+            results = uiState.genreResults,
+            currentTrackId = playback.currentTrack?.id,
+            isPlaying = playback.isPlaying,
+            downloads = downloads,
+            downloadedIds = downloadedIds,
+            onBack = viewModel::closeGenre,
+            onPlayAll = viewModel::playAllGenre,
+            onPlayTrack = viewModel::playGenreTrack,
+            onDownloadTrack = viewModel::downloadTrack,
+            onDeleteDownload = viewModel::deleteDownload,
+            onOpenArtist = onOpenArtist,
+            onOpenPlaylist = onOpenPlaylist,
+            onAddToPlaylist = onAddToPlaylist,
+            bottomContentPadding = bottomContentPadding
+        )
+        return
+    }
+
+    BackHandler(enabled = isSearchFocused && uiState.query.isEmpty()) {
+        focusManager.clearFocus()
+        keyboard?.hide()
+    }
 
     Column(
         modifier = Modifier
@@ -129,10 +225,13 @@ fun SearchScreen(
                     keyboardActions = KeyboardActions(
                         onSearch = {
                             keyboard?.hide()
+                            focusManager.clearFocus()
                             viewModel.submitSearch()
                         }
                     ),
-                    modifier = Modifier.fillMaxWidth()
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .onFocusChanged { isSearchFocused = it.isFocused }
                 )
             }
             if (uiState.query.isNotEmpty()) {
@@ -147,6 +246,35 @@ fun SearchScreen(
                         modifier = Modifier.size(18.dp)
                     )
                 }
+            }
+            Spacer(modifier = Modifier.width(2.dp))
+            IconButton(
+                onClick = { requestOrRunAudioAction(PendingAudioAction.VOICE_SEARCH) },
+                modifier = Modifier.size(34.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Mic,
+                    contentDescription = "Voice search",
+                    tint = LowKeyColors.InkPrimary,
+                    modifier = Modifier.size(20.dp)
+                )
+            }
+            Spacer(modifier = Modifier.width(4.dp))
+            Box(
+                modifier = Modifier
+                    .size(34.dp)
+                    .clip(CircleShape)
+                    .background(palette.tertiaryAccent.copy(alpha = 0.20f))
+                    .border(1.dp, palette.tertiaryAccent.copy(alpha = 0.45f), CircleShape)
+                    .tactileClickable { requestOrRunAudioAction(PendingAudioAction.SONG_RECOGNITION) },
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.GraphicEq,
+                    contentDescription = "Recognize playing song",
+                    tint = palette.tertiaryAccent,
+                    modifier = Modifier.size(18.dp)
+                )
             }
         }
 
@@ -177,13 +305,14 @@ fun SearchScreen(
         Spacer(modifier = Modifier.height(10.dp))
 
         if (uiState.query.isBlank()) {
-            // Persistent Recent Searches until manually cleared
+            // When search bar is NOT focused and query is empty: show Search History (if any) + Browse Genres & Moods grid
+            // When search bar IS focused and query is empty: hide Genre grid immediately & show Search History / hint
             LazyColumn(
                 modifier = Modifier.fillMaxSize(),
                 contentPadding = PaddingValues(top = 6.dp, bottom = bottomContentPadding),
-                verticalArrangement = Arrangement.spacedBy(6.dp)
+                verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                if (recentSearches.isEmpty()) {
+                if (recentSearches.isEmpty() && isSearchFocused) {
                     item(key = "no_recent") {
                         Box(
                             modifier = Modifier
@@ -199,7 +328,7 @@ fun SearchScreen(
                             )
                         }
                     }
-                } else {
+                } else if (recentSearches.isNotEmpty()) {
                     item(key = "recent_header") {
                         Row(
                             modifier = Modifier
@@ -236,6 +365,7 @@ fun SearchScreen(
                                 .liquidGlass(shape = RoundedCornerShape(16.dp), shadowElevation = 4.dp)
                                 .tactileClickable(pressedScale = 0.98f) {
                                     keyboard?.hide()
+                                    focusManager.clearFocus()
                                     viewModel.submitSearch(queryText)
                                 }
                                 .padding(start = 14.dp, end = 6.dp, top = 8.dp, bottom = 8.dp),
@@ -268,6 +398,29 @@ fun SearchScreen(
                                 )
                             }
                         }
+                    }
+                }
+
+                if (!isSearchFocused && uiState.query.isEmpty()) {
+                    item(key = "browse_genres_header") {
+                        Spacer(modifier = Modifier.height(if (recentSearches.isNotEmpty()) 10.dp else 2.dp))
+                        SectionHeading("Browse Genres & Moods")
+                    }
+                    items(
+                        items = genreRows,
+                        key = { pair -> "genre_row_${pair.first().id}" },
+                        contentType = { "genre_row" }
+                    ) { pair ->
+                        BrowseGenreRow(
+                            pair = pair,
+                            genreArtworks = uiState.genreArtworks,
+                            onGenreClick = { category ->
+                                keyboard?.hide()
+                                focusManager.clearFocus()
+                                viewModel.openGenre(category)
+                            },
+                            modifier = Modifier.padding(horizontal = 20.dp, vertical = 2.dp)
+                        )
                     }
                 }
             }
@@ -508,6 +661,48 @@ fun SearchScreen(
                 pendingDeleteTrack = null
             },
             onDismiss = { pendingDeleteTrack = null }
+        )
+    }
+
+    if (showVoiceSearchDialog) {
+        VoiceSearchDialog(
+            onResult = { spokenQuery ->
+                showVoiceSearchDialog = false
+                keyboard?.hide()
+                focusManager.clearFocus()
+                viewModel.submitSearch(spokenQuery, saveHistory = true)
+            },
+            onDismiss = { showVoiceSearchDialog = false }
+        )
+    }
+
+    if (recognitionState !is SongRecognitionState.Idle) {
+        SongRecognitionDialog(
+            state = recognitionState,
+            onRetry = viewModel::startSongRecognition,
+            onCancel = viewModel::cancelSongRecognition,
+            onPlayFound = viewModel::playRecognizedSong,
+            onSearchFound = viewModel::searchRecognizedSong
+        )
+    }
+
+    if (showMicPermissionDeniedDialog) {
+        AlertDialog(
+            onDismissRequest = { showMicPermissionDeniedDialog = false },
+            containerColor = LowKeyColors.Obsidian,
+            titleContentColor = LowKeyColors.InkPrimary,
+            textContentColor = LowKeyColors.InkSecondary,
+            title = { Text("Microphone Permission Needed") },
+            text = {
+                Text(
+                    "Allow microphone access so LowKey can listen to music playing around you or search by your voice."
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = { showMicPermissionDeniedDialog = false }) {
+                    Text("OK", color = palette.tertiaryAccent)
+                }
+            }
         )
     }
 }

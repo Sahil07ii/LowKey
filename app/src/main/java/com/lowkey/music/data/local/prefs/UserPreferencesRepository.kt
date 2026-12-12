@@ -91,7 +91,7 @@ class UserPreferencesRepository @Inject constructor(
             ?: DolbyAtmosMode.MUSIC
 
         EqState(
-            equalizerEnabled = prefs[Keys.EQ_ENABLED] ?: true,
+            equalizerEnabled = prefs[Keys.EQ_ENABLED] ?: false,
             preset = preset,
             bandsDb = bands,
             bassBoostEnabled = prefs[Keys.BASS_BOOST_ENABLED] ?: false,

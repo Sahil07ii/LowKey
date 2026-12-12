@@ -14,6 +14,7 @@ import com.lowkey.music.domain.model.AlbumSummary
 import com.lowkey.music.domain.model.ArtistProfile
 import com.lowkey.music.domain.model.ArtistSummary
 import com.lowkey.music.domain.model.AudioQualityTier
+import com.lowkey.music.domain.model.BrowseGenreCategory
 import com.lowkey.music.domain.model.EditorialSection
 import com.lowkey.music.domain.model.FavoriteArtist
 import com.lowkey.music.domain.model.PlaylistSummary
@@ -59,6 +60,9 @@ class YouTubeMusicRepository @Inject constructor(
 
     private data class CachedStream(val source: StreamSource, val expiresAtMs: Long)
     private val streamCache = ConcurrentHashMap<String, CachedStream>()
+
+    @Volatile
+    private var cachedMoodGenreEndpoints: List<InnerTubeClient.MoodGenreEndpoint>? = null
 
     val likedTracks: Flow<List<Track>> = lowKeyDao.observeLikedTracks().map { list -> list.map { it.toDomain() } }
     val downloadedTracks: Flow<List<Track>> = lowKeyDao.observeDownloadedTracks().map { list -> list.map { it.toDomain() } }
@@ -249,6 +253,76 @@ class YouTubeMusicRepository @Inject constructor(
             tracks = combinedTracks,
             playlists = combinedPlaylists
         )
+    }
+
+    suspend fun getBrowseGenreFeed(category: BrowseGenreCategory): SearchResults = withContext(Dispatchers.IO) {
+        coroutineScope {
+            val cookie = preferencesRepository.ytMusicAccount.first().cookieHeader
+
+            val endpoints = cachedMoodGenreEndpoints ?: runCatching {
+                innerTubeClient.fetchMoodsAndGenresDirectory(cookie)
+            }.getOrDefault(emptyList()).also {
+                if (it.isNotEmpty()) cachedMoodGenreEndpoints = it
+            }
+
+            val matchedEndpoint = endpoints.firstOrNull { ep ->
+                ep.title.equals(category.title, ignoreCase = true) ||
+                    ep.title.contains(category.title, ignoreCase = true) ||
+                    (category == BrowseGenreCategory.RNB && ep.title.contains("R&B", ignoreCase = true)) ||
+                    (category == BrowseGenreCategory.HIP_HOP && ep.title.contains("Hip", ignoreCase = true)) ||
+                    (category == BrowseGenreCategory.ELECTRONIC && ep.title.contains("Dance", ignoreCase = true)) ||
+                    (category == BrowseGenreCategory.BOLLYWOOD && ep.title.contains("Indian", ignoreCase = true)) ||
+                    (category == BrowseGenreCategory.ACOUSTIC && ep.title.contains("Folk", ignoreCase = true))
+            }
+
+            val browseDeferred = async {
+                if (matchedEndpoint != null) {
+                    runCatching {
+                        innerTubeClient.fetchMoodOrGenreCategory(
+                            browseId = matchedEndpoint.browseId,
+                            params = matchedEndpoint.params,
+                            cookie = cookie
+                        )
+                    }.getOrNull()
+                } else null
+            }
+
+            val songsDeferred = async {
+                runCatching { innerTubeClient.search(category.searchQuery, SearchFilter.SONGS, cookie) }.getOrNull()
+                    ?.takeIf { it.tracks.isNotEmpty() }
+                    ?: searchWithNewPipeFallback(category.searchQuery, SearchFilter.SONGS)
+            }
+
+            val playlistsDeferred = async {
+                runCatching { innerTubeClient.search(category.searchQuery, SearchFilter.PLAYLISTS, cookie) }.getOrNull()
+            }
+
+            val browseRes = browseDeferred.await()
+            val songsRes = songsDeferred.await()
+            val playlistsRes = playlistsDeferred.await()
+
+            val combinedPlaylists = (browseRes?.playlists.orEmpty() + playlistsRes?.playlists.orEmpty())
+                .distinctBy { it.id }
+
+            // Fetch tracks from top featured genre playlist if browse endpoint returned playlists but sparse tracks
+            val extraPlaylistTracks = if ((browseRes?.tracks.orEmpty().size + songsRes.tracks.size) < 12 &&
+                combinedPlaylists.isNotEmpty()
+            ) {
+                runCatching {
+                    innerTubeClient.fetchPlaylistTracks(combinedPlaylists.first().id, cookie)
+                }.getOrDefault(emptyList())
+            } else emptyList()
+
+            val combinedTracks = (browseRes?.tracks.orEmpty() + songsRes.tracks + extraPlaylistTracks)
+                .filter { it.id.isNotBlank() && it.title.isNotBlank() }
+                .distinctBy { it.id }
+
+            SearchResults(
+                query = category.title,
+                tracks = combinedTracks,
+                playlists = combinedPlaylists
+            )
+        }
     }
 
     suspend fun createLocalPlaylist(title: String, subtitle: String = "Personal Playlist"): PlaylistSummary =

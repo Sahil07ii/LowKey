@@ -471,6 +471,52 @@ class InnerTubeClient @Inject constructor(
         )
     }
 
+    data class MoodGenreEndpoint(
+        val title: String,
+        val browseId: String,
+        val params: String?
+    )
+
+    suspend fun fetchMoodsAndGenresDirectory(cookie: String?): List<MoodGenreEndpoint> = withContext(Dispatchers.IO) {
+        val root = postInnerTube("browse", buildContextBody { put("browseId", "FEmusic_moods_and_genres") }, cookie)
+            ?: return@withContext emptyList()
+        val endpoints = mutableListOf<MoodGenreEndpoint>()
+        walkJsonObjects(root) { obj ->
+            obj["musicNavigationButtonRenderer"]?.jsonObject?.let { btn ->
+                val title = extractRunsText(btn["buttonText"])
+                val browse = btn["clickCommand"]?.jsonObject?.get("browseEndpoint")?.jsonObject
+                val browseId = browse?.get("browseId")?.jsonPrimitive?.contentOrNull
+                val params = browse?.get("params")?.jsonPrimitive?.contentOrNull
+                if (title.isNotBlank() && !browseId.isNullOrBlank()) {
+                    endpoints += MoodGenreEndpoint(title = title, browseId = browseId, params = params)
+                }
+            }
+        }
+        endpoints.distinctBy { "${it.browseId}|${it.params}" }
+    }
+
+    suspend fun fetchMoodOrGenreCategory(
+        browseId: String,
+        params: String?,
+        cookie: String?
+    ): SearchResults = withContext(Dispatchers.IO) {
+        val body = buildContextBody {
+            put("browseId", browseId)
+            if (!params.isNullOrBlank()) put("params", params)
+        }
+        val root = postInnerTube("browse", body, cookie) ?: return@withContext SearchResults()
+        val sections = parseBrowseSections(root)
+        val sectionTracks = sections.flatMap { it.items }
+        val sectionPlaylists = sections.flatMap { it.playlists }
+        val browseTracks = extractPlaylistTracksFromBrowse(root)
+        val allTracks = (sectionTracks + browseTracks).distinctBy { it.id }
+        SearchResults(
+            query = browseId,
+            tracks = allTracks,
+            playlists = sectionPlaylists.distinctBy { it.id }
+        )
+    }
+
     private fun parseBrowseSections(root: JsonObject): List<EditorialSection> {
         val sections = mutableListOf<EditorialSection>()
         walkJsonObjects(root) { obj ->

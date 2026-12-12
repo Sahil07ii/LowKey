@@ -76,6 +76,7 @@ class PlayerController @Inject constructor(
     private var positionTickerJob: Job? = null
     private var sleepTimerJob: Job? = null
     private var radioFetchJob: Job? = null
+    private var activeRadioSeedId: String? = null
     private var lastPaletteArtworkUrl: String? = null
 
     private var activeTrackForStats: Track? = null
@@ -118,13 +119,23 @@ class PlayerController @Inject constructor(
 
     private val controllerListener = object : Player.Listener {
         override fun onEvents(player: Player, events: Player.Events) {
-            syncFromController(player)
+            val rebuildQueue = events.containsAny(
+                Player.EVENT_TIMELINE_CHANGED,
+                Player.EVENT_MEDIA_ITEM_TRANSITION,
+                Player.EVENT_PLAYLIST_METADATA_CHANGED
+            )
+            syncFromController(player, rebuildQueue = rebuildQueue)
         }
     }
 
-    private fun syncFromController(player: Player) {
-        val items = (0 until player.mediaItemCount).map { idx ->
-            player.getMediaItemAt(idx).toDomainTrack()
+    private fun syncFromController(player: Player, rebuildQueue: Boolean = true) {
+        val existingQueue = _state.value.queue
+        val items = if (rebuildQueue || existingQueue.size != player.mediaItemCount) {
+            (0 until player.mediaItemCount).map { idx ->
+                player.getMediaItemAt(idx).toDomainTrack()
+            }
+        } else {
+            existingQueue
         }
         val currentIdx = player.currentMediaItemIndex.takeIf { it in items.indices } ?: -1
         val currentTrack = items.getOrNull(currentIdx)
@@ -207,7 +218,7 @@ class PlayerController @Inject constructor(
                         _state.update { it.copy(durationMs = newDuration) }
                     }
                 }
-                delay(110L)
+                delay(200L)
             }
         }
     }
@@ -236,6 +247,19 @@ class PlayerController @Inject constructor(
         }
     }
 
+    /**
+     * Clears the player queue, plays ONLY [track] immediately, and asynchronously appends
+     * YouTube Music Up Next / Radio recommendations (`RDAMVM<videoId>`) behind it.
+     * Used for Search results, Quick Picks, and Genre single-track taps.
+     */
+    fun playSingleTrackWithRadio(track: Track) {
+        cancelPendingRadioFetch()
+        playQueue(listOf(track), 0)
+        if (!isJamGuestMode) {
+            appendTasteMatchedRadio(track, setOf(track.id), forceRadio = true)
+        }
+    }
+
     fun playTrack(track: Track, contextQueue: List<Track> = listOf(track)) {
         val queue = if (contextQueue.any { it.id == track.id }) contextQueue else listOf(track) + contextQueue
         val startIndex = queue.indexOfFirst { it.id == track.id }.coerceAtLeast(0)
@@ -251,8 +275,9 @@ class PlayerController @Inject constructor(
         scope.launch {
             preferencesRepository.setInfiniteRadio(true)
         }
+        cancelPendingRadioFetch()
         playQueue(listOf(seedTrack), 0)
-        appendTasteMatchedRadio(seedTrack, setOf(seedTrack.id))
+        appendTasteMatchedRadio(seedTrack, setOf(seedTrack.id), forceRadio = true)
     }
 
     fun toggleInfiniteRadio() {
@@ -268,43 +293,68 @@ class PlayerController @Inject constructor(
         }
     }
 
-    private fun appendTasteMatchedRadio(seedTrack: Track, existingIds: Set<String>) {
-        if (radioFetchJob?.isActive == true) return
+    private fun cancelPendingRadioFetch() {
+        radioFetchJob?.cancel()
+        radioFetchJob = null
+        activeRadioSeedId = null
+        _state.update { it.copy(isFetchingRadio = false) }
+    }
+
+    private fun appendTasteMatchedRadio(
+        seedTrack: Track,
+        existingIds: Set<String>,
+        forceRadio: Boolean = false
+    ) {
+        if (radioFetchJob?.isActive == true) {
+            if (!forceRadio && activeRadioSeedId == seedTrack.id) return
+            radioFetchJob?.cancel()
+        }
+        activeRadioSeedId = seedTrack.id
         radioFetchJob = scope.launch {
             _state.update { it.copy(isFetchingRadio = true) }
-            val excludeIds = existingIds + sessionPlayedIds
-            val nextTracks = runCatching {
-                radioProvider.getTasteMatchedRadio(seedTrack, excludeIds)
-            }.getOrDefault(emptyList())
+            try {
+                val excludeIds = existingIds + seedTrack.id + sessionPlayedIds
+                val nextTracks = runCatching {
+                    radioProvider.getTasteMatchedRadio(seedTrack, excludeIds)
+                }.getOrDefault(emptyList())
 
-            if (nextTracks.isNotEmpty()) {
                 val mc = controller
-                val currentItems = if (mc != null) {
-                    (0 until mc.mediaItemCount).map { mc.getMediaItemAt(it).toDomainTrack() }
-                } else emptyList()
-                val currentIds = currentItems.map { it.id }.toSet()
-                val currentKeys = currentItems.map { normalizeTrackKey(it) }.toSet()
+                if (mc != null && nextTracks.isNotEmpty()) {
+                    val activeId = mc.currentMediaItem?.mediaId
+                    if (activeId == null || activeId == seedTrack.id ||
+                        (0 until mc.mediaItemCount).any { mc.getMediaItemAt(it).mediaId == seedTrack.id }
+                    ) {
+                        val currentItems = (0 until mc.mediaItemCount).map { mc.getMediaItemAt(it).toDomainTrack() }
+                        val currentIds = currentItems.map { it.id }.toSet()
+                        val currentKeys = currentItems.map { normalizeTrackKey(it) }.toSet()
 
-                val seenKeys = (sessionPlayedKeys + currentKeys).toMutableSet()
-                val seenIds = (sessionPlayedIds + currentIds).toMutableSet()
-                val fresh = nextTracks.filter { track ->
-                    val key = normalizeTrackKey(track)
-                    seenIds.add(track.id) && seenKeys.add(key)
-                }
+                        val seenKeys = (sessionPlayedKeys + currentKeys).toMutableSet()
+                        val seenIds = (currentIds + seedTrack.id).toMutableSet()
+                        val fresh = nextTracks.filter { track ->
+                            val key = normalizeTrackKey(track)
+                            seenIds.add(track.id) && seenKeys.add(key)
+                        }
 
-                if (fresh.isNotEmpty()) {
-                    launch(Dispatchers.IO) {
-                        lowKeyDao.upsertTracks(fresh.map { TrackEntity.fromDomain(it) })
+                        if (fresh.isNotEmpty()) {
+                            launch(Dispatchers.IO) {
+                                lowKeyDao.upsertTracks(fresh.map { TrackEntity.fromDomain(it) })
+                            }
+                            mc.addMediaItems(fresh.map { it.toMediaItem() })
+                        }
                     }
-                    mc?.addMediaItems(fresh.map { it.toMediaItem() })
+                }
+            } finally {
+                if (activeRadioSeedId == seedTrack.id) {
+                    activeRadioSeedId = null
+                    _state.update { it.copy(isFetchingRadio = false) }
                 }
             }
-            _state.update { it.copy(isFetchingRadio = false) }
         }
     }
 
     fun playQueue(tracks: List<Track>, startIndex: Int = 0) {
         if (tracks.isEmpty()) return
+        cancelPendingRadioFetch()
         val seenIds = HashSet<String>()
         val seenKeys = HashSet<String>()
         val targetStartId = tracks.getOrNull(startIndex)?.id
